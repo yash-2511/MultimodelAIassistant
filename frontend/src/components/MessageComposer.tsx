@@ -7,6 +7,8 @@ interface MessageComposerProps {
   value: string;
   onChange: (value: string) => void;
   onSend: () => void;
+  onStop?: () => void;
+  isStreaming?: boolean;
   disabled?: boolean;
   attachments: Media[];
   onAttachFiles: (files: File[], onProgress?: (name: string, pct: number) => void) => void;
@@ -146,7 +148,7 @@ function useSpeechToText(onResult: (text: string) => void) {
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     const recognition = new SpeechRecognition();
-    recognition.continuous = false;
+    recognition.continuous = true;
     recognition.interimResults = false;
     recognition.lang = 'en-US';
 
@@ -172,6 +174,8 @@ export function MessageComposer({
   value,
   onChange,
   onSend,
+  onStop,
+  isStreaming,
   disabled,
   attachments,
   onAttachFiles,
@@ -254,24 +258,47 @@ export function MessageComposer({
           {/* Attachment chips row */}
           {attachments.length > 0 && (
             <div className="flex flex-wrap gap-2 px-4 pt-3">
-              {attachments.map((file) => (
-                <div
-                  key={file.id}
-                  className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${getMediaChipStyle(file.mime_type)}`}
-                >
-                  <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-white/15 text-[8px] font-bold uppercase">
-                    {getMediaLabel(file.mime_type)}
-                  </span>
-                  <span className="max-w-[140px] truncate">{file.original_name}</span>
-                  <button
-                    type="button"
-                    onClick={() => onRemoveAttachment(file.id)}
-                    className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-white/10 hover:bg-white/25"
-                  >
-                    <XIcon />
-                  </button>
-                </div>
-              ))}
+              {attachments.map((file) => {
+                const isImage = file.mime_type.startsWith('image/');
+                const isVideo = file.mime_type.startsWith('video/');
+                const thumbSrc = file.thumb_path || (isImage ? file.file_path : null);
+                const hasThumb = !!(thumbSrc && (isImage || isVideo));
+
+                return hasThumb ? (
+                  // Thumbnail chip for images/videos
+                  <div key={file.id} className="relative group">
+                    <div className="relative overflow-hidden rounded-xl border border-white/10 bg-slate-800/60 shadow-md"
+                         style={{ width: 64, height: 48 }}>
+                      <img src={thumbSrc!} alt={file.original_name}
+                           className="h-full w-full object-cover" />
+                      {isVideo && (
+                        <div className="absolute inset-0 flex items-center justify-center bg-black/30">
+                          <svg viewBox="0 0 24 24" fill="white" className="h-4 w-4 ml-0.5 opacity-90">
+                            <path d="M8 5.14v14.72a1 1 0 001.55.83l11-7.36a1 1 0 000-1.66l-11-7.36A1 1 0 008 5.14z" />
+                          </svg>
+                        </div>
+                      )}
+                    </div>
+                    <button type="button" onClick={() => onRemoveAttachment(file.id)}
+                      className="absolute -top-1.5 -right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-slate-900 border border-white/20 text-slate-300 hover:bg-red-500 hover:text-white transition shadow">
+                      <XIcon />
+                    </button>
+                  </div>
+                ) : (
+                  // Text chip for audio / PDF / other
+                  <div key={file.id}
+                    className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${getMediaChipStyle(file.mime_type)}`}>
+                    <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-white/15 text-[8px] font-bold uppercase">
+                      {getMediaLabel(file.mime_type)}
+                    </span>
+                    <span className="max-w-[140px] truncate">{file.original_name}</span>
+                    <button type="button" onClick={() => onRemoveAttachment(file.id)}
+                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-white/10 hover:bg-white/25">
+                      <XIcon />
+                    </button>
+                  </div>
+                );
+              })}
               <button
                 type="button"
                 onClick={() => setShowModal(true)}
@@ -322,16 +349,27 @@ export function MessageComposer({
               </button>
             )}
 
-            {/* Send */}
-            <button
-              type="button"
-              onClick={onSend}
-              disabled={disabled}
-              className="mb-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 to-sky-500 text-slate-950 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
-              aria-label="Send"
-            >
-              <SendIcon />
-            </button>
+            {/* Stop / Send */}
+            {isStreaming ? (
+              <button
+                type="button"
+                onClick={onStop}
+                className="mb-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-red-600 text-white transition hover:brightness-110 animate-pulse"
+                aria-label="Stop generation"
+              >
+                <StopIcon />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onSend}
+                disabled={disabled}
+                className="mb-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 to-sky-500 text-slate-950 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+                aria-label="Send"
+              >
+                <SendIcon />
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -351,6 +389,13 @@ function MicIcon() {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4">
       <rect x="9" y="2" width="6" height="12" rx="3" strokeLinecap="round" strokeLinejoin="round" />
       <path strokeLinecap="round" strokeLinejoin="round" d="M5 10a7 7 0 0 0 14 0M12 19v3M9 22h6" />
+    </svg>
+  );
+}
+function StopIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4">
+      <rect x="5" y="5" width="14" height="14" rx="2" />
     </svg>
   );
 }

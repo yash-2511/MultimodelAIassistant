@@ -66,6 +66,13 @@ export function deleteConversation(conversationId: string) {
   return requestJson<{ deleted: boolean }>(`/api/conversations/${conversationId}`, { method: 'DELETE' });
 }
 
+export function renameConversation(conversationId: string, title: string) {
+  return requestJson<{ updated: boolean }>(`/api/conversations/${conversationId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ title }),
+  });
+}
+
 export function exportConversation(conversationId: string, format: 'markdown' | 'pdf' = 'markdown') {
   return fetch(`${BASE}/api/conversations/export/${conversationId}?format=${format}`, { method: 'POST' }).then(async (response) => {
     if (!response.ok) throw new Error(await response.text());
@@ -74,11 +81,6 @@ export function exportConversation(conversationId: string, format: 'markdown' | 
 }
 
 export function getMedia(mediaId: string): Promise<Media> {
-  // The /api/media/:id endpoint streams the file — we need a separate metadata endpoint.
-  // We fetch the media record by making a HEAD-style approach: since the existing route
-  // serves the file directly, we rely on the conversations/:id endpoint to populate media.
-  // For fetching metadata we use the thumb endpoint's headers or a dedicated route.
-  // Since the backend stores metadata in the DB, we add a /api/media/:id/info route.
   return requestJson<Media>(`/api/media/${mediaId}/info`);
 }
 

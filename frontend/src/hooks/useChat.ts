@@ -1,5 +1,5 @@
-import { useEffect, useState, useCallback } from 'react';
-import { deleteConversation, exportConversation, getConversation, getMedia, listConversations, sendChatMessage } from '@/lib/api';
+import { useEffect, useState } from 'react';
+import { deleteConversation, exportConversation, getConversation, listConversations, renameConversation, sendChatMessage } from '@/lib/api';
 import { Conversation, Media, Message } from '@/lib/types';
 import { useStreaming } from '@/hooks/useStreaming';
 
@@ -33,11 +33,8 @@ export function useChat(conversationId: string) {
 
   useEffect(() => { void refreshConversations(); }, []);
 
-  // When conversation changes, load its messages AND fetch all referenced media records
   useEffect(() => {
-    if (conversationId) {
-      void loadConversation(conversationId);
-    }
+    if (conversationId) void loadConversation(conversationId);
   }, [conversationId]);
 
   async function refreshConversations() {
@@ -46,26 +43,37 @@ export function useChat(conversationId: string) {
     setLoaded(true);
   }
 
+  // Update the conversation list locally without hitting the DB.
+  // Used after sending a message so we bump message_count and ensure
+  // the conversation appears in the sidebar — no network round trip needed.
+  function touchConversationLocally(id: string) {
+    setConversations((cur) => {
+      const existing = cur.find((c) => c.id === id);
+      if (existing) {
+        // Bump message_count by 2 (user + assistant)
+        return cur.map((c) =>
+          c.id === id ? { ...c, message_count: (c.message_count ?? 0) + 2 } : c
+        );
+      }
+      // New conversation not yet in list — add it optimistically
+      const newConv: Conversation = {
+        id,
+        title: 'New Chat',
+        created_at: Date.now(),
+        message_count: 2,
+      };
+      return [newConv, ...cur];
+    });
+  }
+
   async function loadConversation(id: string) {
     try {
       const response = await getConversation(id);
       const mappedMessages = response.messages.map(mapConversationMessage);
       setMessages(mappedMessages);
 
-      // Collect all unique mediaIds referenced across all messages
-      const allMediaIds = Array.from(
-        new Set(mappedMessages.flatMap((m) => m.mediaIds))
-      );
-
-      if (allMediaIds.length > 0) {
-        // Fetch each media record from the backend and populate mediaLibrary
-        const mediaResults = await Promise.all(
-          allMediaIds.map((mid) =>
-            getMedia(mid).catch(() => null)
-          )
-        );
-        const validMedia = mediaResults.filter((m): m is Media => m !== null);
-        setMediaLibrary(validMedia);
+      if (Array.isArray(response.media) && response.media.length > 0) {
+        setMediaLibrary(response.media as Media[]);
       } else {
         setMediaLibrary([]);
       }
@@ -129,15 +137,16 @@ export function useChat(conversationId: string) {
           )
         );
       },
-      (fullContent) => {
+      (_fullContent) => {
         setMessages((cur) =>
           cur.map((m) =>
             m.id === assistantId
-              ? { ...m, content: fullContent, type: 'ai-text', isStreaming: false }
+              ? { ...m, content: _fullContent, type: 'ai-text', isStreaming: false }
               : m
           )
         );
-        void refreshConversations();
+        // Update sidebar locally — no DB round trip
+        touchConversationLocally(conversationId);
       },
       (errMsg) => {
         setMessages((cur) =>
@@ -160,7 +169,16 @@ export function useChat(conversationId: string) {
 
   async function removeConversation(id: string) {
     await deleteConversation(id);
+    // Must re-fetch here — we need server confirmation it's gone
     await refreshConversations();
+  }
+
+  async function renameCurrentConversation(id: string, title: string) {
+    await renameConversation(id, title);
+    // Update locally so the rename appears instantly, then sync in background
+    setConversations((cur) =>
+      cur.map((c) => (c.id === id ? { ...c, title } : c))
+    );
   }
 
   async function exportCurrentConversation(format: 'markdown' | 'pdf' = 'markdown') {
@@ -180,6 +198,7 @@ export function useChat(conversationId: string) {
     sendMessage,
     isSending,
     removeConversation,
+    renameConversation: renameCurrentConversation,
     exportCurrentConversation,
     refreshConversations,
     loaded,

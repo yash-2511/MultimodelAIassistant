@@ -1,6 +1,6 @@
 'use client';
 
-import Image from 'next/image';
+// import Image from 'next/image';
 import { Media } from '@/lib/types';
 
 interface MediaPreviewProps {
@@ -12,19 +12,18 @@ export function MediaPreview({ media, className = '' }: MediaPreviewProps) {
   const mimeType = media.mime_type || '';
 
   if (mimeType.startsWith('image/')) {
-    return (
-      <div className={`overflow-hidden rounded-2xl border border-white/10 bg-white/5 ${className}`}>
-        <Image
-          src={media.thumb_path || media.file_path}
-          alt={media.original_name || 'Uploaded image'}
-          width={320}
-          height={240}
-          loading="lazy"
-          className="h-auto w-full object-cover"
-        />
-      </div>
-    );
-  }
+  return (
+    <div className={`overflow-hidden rounded-2xl border border-white/10 bg-white/5 ${className}`}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={media.thumb_path || media.file_path}
+        alt={media.original_name || 'Uploaded image'}
+        loading="lazy"
+        className="h-auto w-full object-cover"
+      />
+    </div>
+  );
+}
 
   if (mimeType.startsWith('video/')) {
     return (

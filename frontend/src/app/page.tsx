@@ -5,11 +5,8 @@ import { useRouter } from 'next/navigation';
 
 export default function RootPage() {
   const router = useRouter();
-
   useEffect(() => {
-    const newId = crypto.randomUUID();
-    router.replace(`/${newId}`);
+    router.replace('/new');
   }, [router]);
-
   return null;
 }

@@ -6,9 +6,10 @@ import { AppShell } from '@/components/AppShell';
 import { ConversationSidebar } from '@/components/ConversationSidebar';
 import { ChatWindow } from '@/components/ChatWindow';
 import { MessageComposer } from '@/components/MessageComposer';
+import { MediaLightbox } from '@/components/MediaLightbox';
 import { useToast } from '@/context/ToastContext';
 import { useChat } from '@/hooks/useChat';
-import { deleteMedia as deleteMediaApi, getApiBaseUrl, getMediaUrl, uploadFile } from '@/lib/api';
+import { deleteMedia as deleteMediaApi, getMedia, uploadFile } from '@/lib/api';
 import { Media } from '@/lib/types';
 
 export default function ConversationPage() {
@@ -16,10 +17,21 @@ export default function ConversationPage() {
   const router = useRouter();
   const urlConversationId = params.conversationId as string;
 
+  const [hasMessageBeenSent, setHasMessageBeenSent] = useState(false);
+  const [lightboxMedia, setLightboxMedia] = useState<Media | null>(null);
+
   const chat = useChat(urlConversationId);
   const { showToast } = useToast();
   const [draft, setDraft] = useState('');
   const [attachments, setAttachments] = useState<Media[]>([]);
+
+  const isExistingConversation = chat.messages.length > 0;
+
+  useEffect(() => {
+    if (isExistingConversation && !hasMessageBeenSent) {
+      setHasMessageBeenSent(true);
+    }
+  }, [isExistingConversation]);
 
   const mediaLookup = useMemo(
     () => new Map(chat.mediaLibrary.map((item) => [item.id, item])),
@@ -38,18 +50,9 @@ export default function ConversationPage() {
     const uploaded: Media[] = [];
     for (const file of files) {
       const response = await uploadFile(file, (pct) => onProgress?.(file.name, pct));
-      const media: Media = {
-        id: response.mediaId,
-        original_name: file.name,
-        file_path: getMediaUrl(response.mediaId),
-        thumb_path: response.thumbUrl ? `${getApiBaseUrl()}${response.thumbUrl}` : null,
-        mime_type: file.type || response.metadata.mime,
-        size: file.size,
-        metadata: response.metadata,
-        created_at: Date.now(),
-      };
-      uploaded.push(media);
-      chat.addToMediaLibrary(media);
+      const mediaRecord = await getMedia(response.mediaId);
+      uploaded.push(mediaRecord);
+      chat.addToMediaLibrary(mediaRecord);
       onProgress?.(file.name, 100);
     }
     return uploaded;
@@ -79,6 +82,11 @@ export default function ConversationPage() {
     setDraft('');
     setAttachments([]);
 
+    if (!hasMessageBeenSent && !isExistingConversation) {
+      setHasMessageBeenSent(true);
+      router.replace(`/${urlConversationId}`);
+    }
+
     try {
       await chat.sendMessage(textToSend, mergedMediaIds);
     } catch (err) {
@@ -96,32 +104,40 @@ export default function ConversationPage() {
     }
   }
 
+  async function handleRenameConversation(id: string, title: string) {
+    try {
+      await chat.renameConversation(id, title);
+      showToast('Conversation renamed', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Rename failed', 'error');
+    }
+  }
+
+  function handleNewChat() {
+    router.push('/new');
+  }
+
   const sidebar = (
     <ConversationSidebar
       conversations={chat.conversations}
       activeConversationId={urlConversationId}
       conversationMedia={conversationMedia}
       onSelectConversation={(id) => {
-        if (!id) {
-          const newId = crypto.randomUUID();
-          router.push(`/${newId}`);
-          return;
-        }
+        if (!id) { handleNewChat(); return; }
         router.push(`/${id}`);
       }}
       onDeleteConversation={async (id) => {
         try {
           await chat.removeConversation(id);
           showToast('Conversation deleted', 'success');
-          if (id === urlConversationId) {
-            const newId = crypto.randomUUID();
-            router.push(`/${newId}`);
-          }
+          if (id === urlConversationId) handleNewChat();
         } catch (err) {
           showToast(err instanceof Error ? err.message : 'Delete failed', 'error');
         }
       }}
+      onRenameConversation={handleRenameConversation}
       onDeleteMedia={handleDeleteMedia}
+      onPreviewMedia={(m) => setLightboxMedia(m)}
     />
   );
 
@@ -129,10 +145,7 @@ export default function ConversationPage() {
     <div className="flex flex-wrap items-center gap-3">
       <button
         type="button"
-        onClick={() => {
-          const newId = crypto.randomUUID();
-          router.push(`/${newId}`);
-        }}
+        onClick={handleNewChat}
         className="inline-flex items-center gap-2 rounded-2xl border border-cyan-400/20 bg-cyan-500/10 px-4 py-2 text-sm font-semibold text-cyan-100 hover:bg-cyan-500/20 transition"
       >
         <PlusIcon />
@@ -173,25 +186,37 @@ export default function ConversationPage() {
   );
 
   return (
-    <AppShell sidebar={sidebar} topbar={topbar}>
-      <div className="flex h-full w-full min-h-0 flex-col bg-slate-950/40">
-        <ChatWindow
-          messages={chat.messages}
-          mediaLookup={(id) => mediaLookup.get(id)}
+    <>
+      <AppShell sidebar={sidebar} topbar={topbar}>
+        <div className="flex h-full w-full min-h-0 flex-col bg-slate-950/40">
+          <ChatWindow
+            messages={chat.messages}
+            mediaLookup={(id) => mediaLookup.get(id)}
+          />
+          <MessageComposer
+            value={draft}
+            onChange={setDraft}
+            onSend={handleSendMessage}
+            onStop={() => chat.streaming.stop()}
+            isStreaming={chat.streaming.isStreaming}
+            disabled={chat.isSending}
+            attachments={attachments}
+            onAttachFiles={handleAttachFiles}
+            onRemoveAttachment={(id) =>
+              setAttachments((cur) => cur.filter((f) => f.id !== id))
+            }
+          />
+        </div>
+      </AppShell>
+
+      {/* Lightbox lives here at the page root, outside AppShell's overflow-hidden sidebar */}
+      {lightboxMedia && (
+        <MediaLightbox
+          media={lightboxMedia}
+          onClose={() => setLightboxMedia(null)}
         />
-        <MessageComposer
-          value={draft}
-          onChange={setDraft}
-          onSend={handleSendMessage}
-          disabled={chat.isSending}
-          attachments={attachments}
-          onAttachFiles={handleAttachFiles}
-          onRemoveAttachment={(id) =>
-            setAttachments((cur) => cur.filter((f) => f.id !== id))
-          }
-        />
-      </div>
-    </AppShell>
+      )}
+    </>
   );
 }
 
