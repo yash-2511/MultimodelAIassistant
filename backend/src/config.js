@@ -19,3 +19,7 @@ export const maxVideoSizeMb = Number(process.env.MAX_VIDEO_SIZE_MB || 100);
 export const maxAudioSizeMb = Number(process.env.MAX_AUDIO_SIZE_MB || 50);
 export const fileCleanupHours = Number(process.env.FILE_CLEANUP_HOURS || 24);
 export const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+
+// Pinecone — required for RAG vector storage
+export const pineconeApiKey = requireValue('PINECONE_API_KEY', 'PINECONE_API_KEY is not set in .env — create a free index at https://app.pinecone.io');
+export const pineconeIndexName = process.env.PINECONE_INDEX_NAME || 'media-rag';

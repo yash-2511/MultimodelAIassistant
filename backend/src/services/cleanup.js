@@ -1,67 +1,50 @@
-import fs from 'fs/promises';
-import path from 'path';
-import { deleteMedia, deleteMediaByPath, listMedia } from '../models/database.js';
+/**
+ * cleanup.js
+ *
+ * Periodically removes old media records from Postgres AND from Supabase Storage.
+ * Since files are no longer on local disk, cleanup is purely DB-driven:
+ * records older than FILE_CLEANUP_HOURS are deleted from both the DB and Supabase.
+ */
 
-const CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
+import { deleteMedia, listMedia } from '../models/database.js';
+import { deleteFromStorage, storagePathFromUrl } from './supabase-storage.js';
 
-async function removeIfOld(filePath, cutoffTime) {
-  try {
-    const info = await fs.stat(filePath);
-    if (info.mtimeMs < cutoffTime) {
-      await fs.unlink(filePath);
-      return true;
-    }
-  } catch (error) {
-    return false;
-  }
-  return false;
-}
-
-async function cleanupFolder(folderPath, cutoffTime) {
-  let deleted = 0;
-  try {
-    const entries = await fs.readdir(folderPath, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = path.join(folderPath, entry.name);
-      if (entry.isDirectory()) {
-        deleted += await cleanupFolder(fullPath, cutoffTime);
-        const subEntries = await fs.readdir(fullPath).catch(() => []);
-        if (!subEntries.length) {
-          await fs.rmdir(fullPath).catch(() => {});
-        }
-      } else if (await removeIfOld(fullPath, cutoffTime)) {
-        await deleteMediaByPath(fullPath);
-        deleted += 1;
-      }
-    }
-  } catch (error) {
-    return deleted;
-  }
-  return deleted;
-}
+const CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
 
 export async function runCleanup() {
   const hours = Number(process.env.FILE_CLEANUP_HOURS || 24);
-  const cutoffTime = Date.now() - (hours * 60 * 60 * 1000);
+  const cutoffTime = Date.now() - hours * 60 * 60 * 1000;
 
-  const roots = ['uploads', 'thumbnails', 'frames'].map((folder) => path.join(process.cwd(), folder));
-  let deletedFiles = 0;
-  for (const root of roots) {
-    deletedFiles += await cleanupFolder(root, cutoffTime);
-  }
+  const allMedia = await listMedia();
+  const old = allMedia.filter((m) => m.created_at < cutoffTime);
 
-  let orphanedRecords = 0;
-  for (const media of await listMedia()) {
-    const fileMissing = media.file_path ? !(await fs.stat(media.file_path).then(() => true).catch(() => false)) : true;
-    const thumbMissing = media.thumb_path ? !(await fs.stat(media.thumb_path).then(() => true).catch(() => false)) : false;
-    if (fileMissing || thumbMissing) {
-      if (await deleteMedia(media.id)) {
-        orphanedRecords += 1;
+  let deleted = 0;
+  for (const media of old) {
+    // Collect Supabase paths
+    const pathsToDelete = [];
+    if (media.file_path) {
+      const sp = storagePathFromUrl(media.file_path);
+      if (sp) pathsToDelete.push(sp);
+    }
+    if (media.thumb_path) {
+      const sp = storagePathFromUrl(media.thumb_path);
+      if (sp) pathsToDelete.push(sp);
+    }
+
+    if (pathsToDelete.length > 0) {
+      try {
+        await deleteFromStorage(pathsToDelete);
+      } catch (e) {
+        console.warn(`[cleanup] Supabase delete warning for ${media.id}:`, e.message);
       }
+    }
+
+    if (await deleteMedia(media.id)) {
+      deleted += 1;
     }
   }
 
-  const summary = { deletedFiles, orphanedRecords, cutoffHours: hours };
+  const summary = { deleted, cutoffHours: hours };
   console.log('[cleanup] completed', summary);
   return summary;
 }

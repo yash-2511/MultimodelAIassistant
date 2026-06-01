@@ -1,6 +1,7 @@
 import { execFile } from 'child_process';
 import fs from 'fs/promises';
 import path from 'path';
+import os from 'os';
 import sharp from 'sharp';
 
 function runCommand(command, args) {
@@ -101,6 +102,49 @@ export async function extractFrames(filePath, mediaId) {
     timestamp: Number(((metadata.duration / Math.max(files.length, 1)) * index).toFixed(2))
   })).slice(0, 10);
   return markSceneChanges(frames);
+}
+
+
+/**
+ * Generate a thumbnail from a video buffer by:
+ * 1. Writing the buffer to a temp file
+ * 2. Extracting the first frame at 1s (or 0.5s if short) with ffmpeg
+ * 3. Uploading it to Supabase Storage
+ * 4. Returning the public URL
+ */
+export async function generateVideoThumbnail(buffer, mediaId, originalName = 'video.mp4') {
+  const { uploadToStorage } = await import('./supabase-storage.js');
+  const ext = path.extname(originalName) || '.mp4';
+  const tmpInput  = path.join(os.tmpdir(), `vid_thumb_in_${mediaId}${ext}`);
+  const tmpOutput = path.join(os.tmpdir(), `vid_thumb_out_${mediaId}.jpg`);
+
+  await fs.writeFile(tmpInput, buffer);
+  try {
+    // Extract one frame at t=1s; fall back to t=0 for very short videos
+    await runCommand('ffmpeg', [
+      '-y', '-i', tmpInput,
+      '-ss', '00:00:01',
+      '-frames:v', '1',
+      '-vf', 'scale=640:-1',
+      tmpOutput,
+    ]).catch(() =>
+      // Fallback: seek to very start
+      runCommand('ffmpeg', [
+        '-y', '-i', tmpInput,
+        '-frames:v', '1',
+        '-vf', 'scale=640:-1',
+        tmpOutput,
+      ])
+    );
+
+    const thumbBuffer = await fs.readFile(tmpOutput);
+    const storagePath = `thumbnails/${mediaId}_thumb.jpg`;
+    const url = await uploadToStorage(storagePath, thumbBuffer, 'image/jpeg');
+    return url;
+  } finally {
+    await fs.unlink(tmpInput).catch(() => {});
+    await fs.unlink(tmpOutput).catch(() => {});
+  }
 }
 
 export async function extractAudio(filePath, outputPath) {
